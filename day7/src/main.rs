@@ -1,5 +1,5 @@
 use std::{
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
     collections::{BTreeMap, HashMap, HashSet},
     io::BufRead,
     rc::Rc,
@@ -59,7 +59,7 @@ struct Location {
     name: String,
     real: OnceCell<Coordinate>,
     between: Vec<(String, String)>,
-    relative: HashMap<String, Coordinate>,
+    relative: RefCell<HashMap<String, Coordinate>>,
     mentioned_by: HashSet<String>,
 }
 
@@ -69,26 +69,58 @@ impl Location {
             name: String::from(name),
             real: OnceCell::new(),
             between: vec![],
-            relative: HashMap::new(),
+            relative: RefCell::new(HashMap::new()),
             mentioned_by: HashSet::new(),
         }
     }
 
     fn fill_relatives(
-        &mut self,
+        &self,
         name: &String,
         offset: Coordinate,
         locations: &mut BTreeMap<String, Rc<Location>>,
-    ) -> HashMap<String, Coordinate> {
-        let mut ret = HashMap::from([(self.name.clone(), offset.clone())]);
-        self.relative.insert(name.clone(), offset.invert());
-        for rel in &self.relative {
-            ret.insert(rel.0.clone(), rel.1.add(&offset));
-            let loc = Rc::get_mut(locations.get_mut(rel.0).unwrap()).unwrap();
-            loc.relative
-                .insert(name.clone(), rel.1.add(&offset).invert());
+    ) {
+        let other = locations.get(name).unwrap();
+        for (loc_name, loc_offset) in other.relative.borrow().iter() {
+            self.relative
+                .borrow_mut()
+                .insert(loc_name.clone(), loc_offset.sub(&offset));
+            let loc = locations.get(loc_name).unwrap();
+            let mut loc_rels = loc.relative.borrow_mut();
+            let new_offset = loc_offset.sub(&offset).invert();
+            loc_rels.insert(self.name.clone(), new_offset.clone());
+            loc_rels.extend(
+                self.relative
+                    .borrow()
+                    .iter()
+                    .filter(|(n, _)| *n != loc_name)
+                    .map(|v| (v.0.clone(), v.1.add(&new_offset))),
+            );
         }
-        ret
+        for (loc_name, loc_offset) in self.relative.borrow().iter() {
+            other
+                .relative
+                .borrow_mut()
+                .insert(loc_name.clone(), loc_offset.add(&offset));
+            let mut loc_rels = locations.get(loc_name).unwrap().relative.borrow_mut();
+            let new_offset = loc_offset.add(&offset).invert();
+            loc_rels.insert(other.name.clone(), new_offset.clone());
+            loc_rels.extend(
+                other
+                    .relative
+                    .borrow()
+                    .iter()
+                    .filter(|(n, _)| *n != loc_name)
+                    .map(|v| (v.0.clone(), v.1.add(&new_offset))),
+            );
+        }
+        self.relative
+            .borrow_mut()
+            .insert(other.name.clone(), offset.invert());
+        other
+            .relative
+            .borrow_mut()
+            .insert(self.name.clone(), offset);
     }
 
     fn betweens_with(&self, name: &String) -> HashSet<String> {
@@ -188,7 +220,7 @@ impl Location {
                 return self.real.get();
             }
         }
-        for (loc_name, offset) in &self.relative {
+        for (loc_name, offset) in self.relative.borrow().iter() {
             if stack.contains(loc_name) {
                 continue;
             }
@@ -279,7 +311,7 @@ impl Location {
                 }
             }
         }
-        for (loc, offset) in &self.relative {
+        for (loc, offset) in self.relative.borrow().iter() {
             if loc == name {
                 stack.pop();
                 return Some(self_coord.sub(offset));
@@ -342,14 +374,12 @@ fn main() {
             }
             rel => {
                 let from = String::from(args.nth(1).unwrap());
-                drop(loc);
                 let offset = Coordinate::from(rel);
-                locations_get_set_mut(&mut locations, &from)
-                    .unwrap()
-                    .relative
-                    .insert(name.clone(), offset.invert());
-                let loc = locations_get_set_mut(&mut locations, &name).unwrap();
-                _ = loc.relative.insert(from, offset)
+                locations_get_set(&mut locations, &from).fill_relatives(
+                    &name,
+                    offset.clone(),
+                    &mut locations,
+                );
             }
         }
     }
@@ -363,33 +393,33 @@ fn main() {
     let unset = locations
         .iter()
         .filter(|(_, loc)| loc.real.get().is_none())
-        //.map(|v| {
-        //    if !v.1.between.is_empty() && !v.1.relative.is_empty() {
-        //        println!("{:#?}", v.1);
-        //    }
-        //    v
-        //})
+        .map(|v| v)
         .count();
 
-    /*
-    locations
-        .iter()
-        .filter(|(_, loc)| loc.real.get().is_none() && loc.between.len() >= 2)
-        .for_each(|v| {
-            println!("\"{}\"", v.0);
-            for bet in &v.1.between {
-                let bet_locs = (
-                    locations.get(&bet.0).unwrap(),
-                    locations.get(&bet.1).unwrap(),
-                );
-                println!(
-                    "\"{}\":{:?}, \"{}\":{:?}",
-                    bet.0, bet_locs.0.real, bet.1, bet_locs.1.real
-                );
+    locations.iter().for_each(|(_, loc)| {
+        if loc.real.get().is_some() {
+            return;
+        }
+        let mut usefuls = vec![];
+        for bet in &loc.between {
+            if locations.get(&bet.0).unwrap().real.get().is_some() {
+                usefuls.push(&bet.0);
+            } else if locations.get(&bet.1).unwrap().real.get().is_some() {
+                usefuls.push(&bet.1);
             }
-            println!("");
-        });
-    */
+        }
+        for men in &loc.mentioned_by {
+            if locations.get(men).unwrap().real.get().is_some() {
+                usefuls.push(men);
+            }
+        }
+        if usefuls.len() > 0 {
+            for useful in usefuls {
+                println!("useful neighbor: {}", useful);
+            }
+            println!("POTENTIAL CANDIDATE: {:#?}", loc);
+        }
+    });
 
     println!("SHOVEL: {:#?}", shovel_coords);
     println!("X: {:#?}", x_coords);
