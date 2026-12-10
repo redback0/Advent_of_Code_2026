@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{BufRead, BufReader, Write},
 };
@@ -58,12 +59,20 @@ fn multi_flood_fill(
     wall: char,
     ends: &Vec<(usize, usize)>,
     stack: &mut Vec<Vec<(usize, usize)>>,
+    end_paths: &mut BTreeMap<Vec<(usize, usize)>, Option<u64>>,
     max_depth: u64,
 ) -> Option<u64> {
     if stack.contains(&positions) {
         return None;
     }
+    if let Some(&ret) = end_paths.get(&positions) {
+        print!("o"); // DEBUG
+        std::io::stdout().flush().unwrap(); // DEBUG
+        return ret;
+    }
     if positions == *ends {
+        print!("^"); // DEBUG
+        std::io::stdout().flush().unwrap(); // DEBUG
         return Some(0);
     }
     if max_depth == 0 {
@@ -90,6 +99,7 @@ fn multi_flood_fill(
         wall,
         ends,
         stack,
+        end_paths,
         new_max_depth,
     ));
     new_max_depth = rets[0].unwrap_or(new_max_depth);
@@ -99,6 +109,7 @@ fn multi_flood_fill(
         wall,
         ends,
         stack,
+        end_paths,
         new_max_depth,
     ));
     new_max_depth = rets[1].unwrap_or(new_max_depth);
@@ -108,6 +119,7 @@ fn multi_flood_fill(
         wall,
         ends,
         stack,
+        end_paths,
         new_max_depth,
     ));
     new_max_depth = rets[2].unwrap_or(new_max_depth);
@@ -117,6 +129,7 @@ fn multi_flood_fill(
         wall,
         ends,
         stack,
+        end_paths,
         new_max_depth,
     ));
     let ret = rets
@@ -126,6 +139,12 @@ fn multi_flood_fill(
         .unwrap_or(&mut None)
         .map(|v| v + 1);
     stack.pop();
+    end_paths.insert(positions, ret);
+    if ret.is_some() {
+        // DEBUG
+        print!("v");
+        std::io::stdout().flush().unwrap();
+    }
     ret
 }
 
@@ -178,8 +197,16 @@ fn main() {
             })
             .flatten()
             .collect();
-        simultaneous_total *=
-            multi_flood_fill(&map, starts, '#', &ends, &mut vec![], u64::MAX).unwrap_or(1);
+        simultaneous_total *= multi_flood_fill(
+            &map,
+            starts,
+            '#',
+            &ends,
+            &mut vec![],
+            &mut BTreeMap::new(),
+            u64::MAX,
+        )
+        .unwrap_or(1);
         println!("buh");
     }
 
