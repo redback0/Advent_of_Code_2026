@@ -1,7 +1,7 @@
 use std::{
-    collections::BTreeMap,
+    collections::HashSet,
     fs::File,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader},
 };
 
 fn flood_fill(
@@ -58,94 +58,45 @@ fn multi_flood_fill(
     positions: Vec<(usize, usize)>,
     wall: char,
     ends: &Vec<(usize, usize)>,
-    stack: &mut Vec<Vec<(usize, usize)>>,
-    end_paths: &mut BTreeMap<Vec<(usize, usize)>, Option<u64>>,
-    max_depth: u64,
-) -> Option<u64> {
-    if stack.contains(&positions) {
-        return None;
+    max_length: u64,
+) -> u64 {
+    let mut current_depth = 0;
+    let mut prev_positions: HashSet<Vec<(usize, usize)>> = HashSet::new();
+    let mut cur_positions: HashSet<Vec<(usize, usize)>> = HashSet::from([positions]);
+    loop {
+        if cur_positions.contains(ends) {
+            return current_depth;
+        }
+        current_depth += 1;
+        //prev_positions = cur_positions.clone();
+        prev_positions.extend(cur_positions.clone().into_iter());
+        cur_positions = cur_positions
+            .into_iter()
+            .map(|pos| {
+                [
+                    new_positions(map, &pos, 1, 0, wall),
+                    new_positions(map, &pos, -1, 0, wall),
+                    new_positions(map, &pos, 0, 1, wall),
+                    new_positions(map, &pos, 0, -1, wall),
+                ]
+                .into_iter()
+            })
+            .flatten()
+            .filter(|poses| {
+                !prev_positions.contains(poses)
+                    && poses
+                        .iter()
+                        .zip(ends)
+                        .find(|(pos, end)| {
+                            !((pos.0 as isize - end.0 as isize).abs() as u64
+                                + (pos.1 as isize - end.1 as isize).abs() as u64
+                                + current_depth
+                                < max_length)
+                        })
+                        .is_none()
+            })
+            .collect();
     }
-    if let Some(&ret) = end_paths.get(&positions) {
-        print!("o"); // DEBUG
-        std::io::stdout().flush().unwrap(); // DEBUG
-        return ret;
-    }
-    if positions == *ends {
-        print!("^"); // DEBUG
-        std::io::stdout().flush().unwrap(); // DEBUG
-        return Some(0);
-    }
-    if max_depth == 0 {
-        return None;
-    }
-    let min_remaining_steps = positions
-        .iter()
-        .zip(ends.iter())
-        .map(|(pos1, pos2)| {
-            ((pos1.0 as isize - pos2.0 as isize).abs() + (pos1.1 as isize - pos2.1 as isize).abs())
-                as usize
-        })
-        .max()
-        .unwrap();
-    if max_depth - 1 < min_remaining_steps as u64 {
-        return None;
-    }
-    let mut new_max_depth = max_depth - 1;
-    stack.push(positions.clone());
-    let mut rets = vec![];
-    rets.push(multi_flood_fill(
-        map,
-        new_positions(map, &positions, 1, 0, wall),
-        wall,
-        ends,
-        stack,
-        end_paths,
-        new_max_depth,
-    ));
-    new_max_depth = rets[0].unwrap_or(new_max_depth);
-    rets.push(multi_flood_fill(
-        map,
-        new_positions(map, &positions, -1, 0, wall),
-        wall,
-        ends,
-        stack,
-        end_paths,
-        new_max_depth,
-    ));
-    new_max_depth = rets[1].unwrap_or(new_max_depth);
-    rets.push(multi_flood_fill(
-        map,
-        new_positions(map, &positions, 0, 1, wall),
-        wall,
-        ends,
-        stack,
-        end_paths,
-        new_max_depth,
-    ));
-    new_max_depth = rets[2].unwrap_or(new_max_depth);
-    rets.push(multi_flood_fill(
-        map,
-        new_positions(map, &positions, 0, -1, wall),
-        wall,
-        ends,
-        stack,
-        end_paths,
-        new_max_depth,
-    ));
-    let ret = rets
-        .iter_mut()
-        .filter(|v| v.is_some())
-        .min()
-        .unwrap_or(&mut None)
-        .map(|v| v + 1);
-    stack.pop();
-    end_paths.insert(positions, ret);
-    if ret.is_some() {
-        // DEBUG
-        print!("v");
-        std::io::stdout().flush().unwrap();
-    }
-    ret
 }
 
 fn main() {
@@ -180,11 +131,12 @@ fn main() {
             })
             .flatten()
             .collect();
-        individual_total *= starts
+        let dists: Vec<_> = starts
             .iter()
             .map(|(x, y)| flood_fill(&mut map, *x, *y, '#', ',', 'S').unwrap())
-            .sum::<u64>();
-
+            .collect();
+        let individual_single = dists.iter().sum::<u64>();
+        individual_total *= individual_single;
         let ends: Vec<(usize, usize)> = map
             .iter()
             .enumerate()
@@ -197,17 +149,9 @@ fn main() {
             })
             .flatten()
             .collect();
-        simultaneous_total *= multi_flood_fill(
-            &map,
-            starts,
-            '#',
-            &ends,
-            &mut vec![],
-            &mut BTreeMap::new(),
-            u64::MAX,
-        )
-        .unwrap_or(1);
-        println!("buh");
+        let simultaneous_single =
+            multi_flood_fill(&map, starts, '#', &ends, dists.iter().max().unwrap() * 3);
+        simultaneous_total *= simultaneous_single;
     }
 
     println!("individual paths: {individual_total}");
